@@ -1,0 +1,36 @@
+# IDE
+.idea/
+.vscode/
+*.iml
+
+# MySQL Data
+mysql_data/
+
+# Python
+server/.venv/
+server/__pycache__/
+**/*.pyc
+**/*.pyo
+**/__pycache__/
+
+# ChromaDB
+server/chroma_db/
+
+# Uploads
+server/uploads/
+
+# Node.js
+client/node_modules/
+client/dist/
+
+# Logs
+*.log
+logs/
+
+# Environment
+.env
+.env.local
+
+# OS
+.DS_Store
+Thumbs.db
