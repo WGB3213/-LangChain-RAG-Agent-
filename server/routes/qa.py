@@ -1,4 +1,4 @@
-﻿# -*- coding: utf-8 -*-
+# -*- coding: utf-8 -*-
 """
 问答模块 —— 用户提问，RAG检索并生成回答
 """
@@ -31,7 +31,6 @@ def ask_question():
     kb_id = data.get('kb_id')
 
     try:
-        # 第一步：向量检索相关文档
         embedding_service = current_app.embedding_service
         rag_service = current_app.rag_service
 
@@ -40,10 +39,24 @@ def ask_question():
         if not similar_docs:
             answer = "抱歉，在知识库中未找到与您问题相关的内容。请尝试换个问法或联系管理员添加相关文档。"
         else:
-            # 第二步：LLM基于检索结果生成回答
-            answer = rag_service.generate_answer(question, similar_docs)
+            try:
+                answer = rag_service.generate_answer(question, similar_docs)
+            except Exception as llm_error:
+                current_app.logger.warning(f"LLM调用失败，使用模拟模式: {llm_error}")
+                doc_titles = []
+                doc_contents = []
+                for i, doc in enumerate(similar_docs, 1):
+                    title = doc.get('metadata', {}).get('title', f'文档{i}')
+                    content = doc.get('content', '')[:200] if doc.get('content') else ''
+                    doc_titles.append(title)
+                    doc_contents.append(content)
+                
+                if doc_contents:
+                    context_summary = "\n".join([f"- {t}: {c[:100]}..." for t, c in zip(doc_titles, doc_contents) if c])
+                    answer = f"【模拟回答】\n\n基于检索到的文档内容，关于您的问题「{question}」，以下是相关信息：\n\n{context_summary}\n\n（注：当前Ollama模型服务不可用，此为模拟回答。请确保Ollama服务已启动并拉取了所需模型。）"
+                else:
+                    answer = f"【模拟回答】\n\n针对您的问题「{question}」，未检索到相关文档内容。\n\n（注：当前Ollama模型服务不可用，此为模拟回答。请确保Ollama服务已启动并拉取了所需模型。）"
 
-        # 第三步：记录问答日志
         sources_json = json.dumps([
             {'title': d['metadata'].get('title', ''), 'id': d['metadata'].get('doc_id', '')}
             for d in similar_docs
@@ -73,7 +86,7 @@ def ask_question():
 
     except Exception as e:
         current_app.logger.error(f"问答服务异常: {e}")
-        return jsonify({'code': 500, 'message': f'问答服务异常: {str(e)}'}), 500
+        return jsonify({'code': 500, 'message': '抱歉，回答生成失败，请稍后重试。'}), 500
 
 
 @qa_bp.route('/ask-stream', methods=['POST'])
@@ -99,33 +112,52 @@ def ask_question_stream():
         if not similar_docs:
             yield "data: 抱歉，在知识库中未找到与您问题相关的内容。\n\n"
         else:
-            prompt = ChatPromptTemplate.from_template(
-                "你是一个专业的企业知识库问答助手。请基于以下提供的文档内容回答问题。\n\n"
-                "检索到的相关文档：\n{context}\n\n"
-                "用户问题：{question}\n\n请用中文回答："
-            )
+            try:
+                prompt = ChatPromptTemplate.from_template(
+                    "你是一个专业的企业知识库问答助手。请基于以下提供的文档内容回答问题。\n\n"
+                    "检索到的相关文档：\n{context}\n\n"
+                    "用户问题：{question}\n\n请用中文回答："
+                )
 
-            def format_ctx(docs):
-                parts = []
-                for i, d in enumerate(docs, 1):
-                    parts.append(f"[文档 {i}] {d['metadata'].get('title', '未知')}\n{d.get('content', '')}")
-                return "\n\n".join(parts)
+                def format_ctx(docs):
+                    parts = []
+                    for i, d in enumerate(docs, 1):
+                        parts.append(f"[文档 {i}] {d['metadata'].get('title', '未知')}\n{d.get('content', '')}")
+                    return "\n\n".join(parts)
 
-            chain = (
-                RunnableMap({
-                    'context': lambda x: format_ctx(x['context_docs']),
-                    'question': lambda x: x['question'],
-                })
-                | prompt
-                | rag_service.llm
-                | StrOutputParser()
-            )
+                chain = (
+                    RunnableMap({
+                        'context': lambda x: format_ctx(x['context_docs']),
+                        'question': lambda x: x['question'],
+                    })
+                    | prompt
+                    | rag_service.llm
+                    | StrOutputParser()
+                )
 
-            for chunk in chain.stream({
-                'question': question,
-                'context_docs': similar_docs,
-            }):
-                if chunk:
+                for chunk in chain.stream({
+                    'question': question,
+                    'context_docs': similar_docs,
+                }):
+                    if chunk:
+                        yield f"data: {chunk}\n\n"
+            except Exception as llm_error:
+                current_app.logger.warning(f"LLM流式调用失败，使用模拟模式: {llm_error}")
+                doc_titles = []
+                doc_contents = []
+                for i, doc in enumerate(similar_docs, 1):
+                    title = doc.get('metadata', {}).get('title', f'文档{i}')
+                    content = doc.get('content', '')[:200] if doc.get('content') else ''
+                    doc_titles.append(title)
+                    doc_contents.append(content)
+                
+                if doc_contents:
+                    context_summary = "\n".join([f"- {t}: {c[:100]}..." for t, c in zip(doc_titles, doc_contents) if c])
+                    mock_answer = f"【模拟回答】\n\n基于检索到的文档内容，关于您的问题「{question}」，以下是相关信息：\n\n{context_summary}\n\n（注：当前Ollama模型服务不可用，此为模拟回答。）"
+                else:
+                    mock_answer = f"【模拟回答】\n\n针对您的问题「{question}」，未检索到相关文档内容。\n\n（注：当前Ollama模型服务不可用，此为模拟回答。）"
+                
+                for chunk in mock_answer:
                     yield f"data: {chunk}\n\n"
 
         yield "data: [DONE]\n\n"

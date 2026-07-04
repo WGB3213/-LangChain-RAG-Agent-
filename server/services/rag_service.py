@@ -1,4 +1,4 @@
-﻿# -*- coding: utf-8 -*-
+# -*- coding: utf-8 -*-
 """
 RAG问答服务
 基于LangChain实现检索增强生成(Retrieval Augmented Generation)流程：
@@ -33,6 +33,7 @@ class RAGService:
     def __init__(self, app=None):
         self.llm = None
         self.embeddings = None
+        self.use_mock = False
         if app:
             self.init_app(app)
 
@@ -42,20 +43,22 @@ class RAGService:
         llm_model = app.config.get('LLM_MODEL_NAME', 'qwen3:4b')
         embedding_model = app.config.get('EMBEDDING_MODEL_NAME', 'qwen3-embedding:4b')
 
-        # 初始化大语言模型 (通过 Ollama)
-        self.llm = ChatOllama(
-            base_url=base_url,
-            model=llm_model,
-            temperature=0.3,
-            top_k=10,
-            top_p=0.9,
-        )
+        try:
+            self.llm = ChatOllama(
+                base_url=base_url,
+                model=llm_model,
+                temperature=0.3,
+                top_k=10,
+                top_p=0.9,
+            )
 
-        # 初始化嵌入模型 (用于向量化检索)
-        self.embeddings = OllamaEmbeddings(
-            base_url=base_url,
-            model=embedding_model,
-        )
+            self.embeddings = OllamaEmbeddings(
+                base_url=base_url,
+                model=embedding_model,
+            )
+        except Exception as e:
+            current_app.logger.warning(f"Ollama初始化失败，使用模拟模式: {e}")
+            self.use_mock = True
 
     def build_rag_chain(self):
         """
@@ -92,6 +95,9 @@ class RAGService:
         :param context_docs: 向量检索返回的相关文档列表
         :return: 生成的回答文本
         """
+        if self.use_mock:
+            return self._mock_generate(question, context_docs)
+        
         chain = self.build_rag_chain()
         answer = chain.invoke({
             'question': question,
@@ -106,6 +112,12 @@ class RAGService:
         :param context_docs: 相关文档列表
         :yield: 逐块生成的文本
         """
+        if self.use_mock:
+            mock_answer = self._mock_generate(question, context_docs)
+            for chunk in mock_answer:
+                yield chunk
+            return
+        
         prompt = ChatPromptTemplate.from_template(RAG_PROMPT_TEMPLATE)
 
         def format_ctx(docs):
@@ -130,3 +142,24 @@ class RAGService:
             'context_docs': context_docs,
         }):
             yield chunk
+
+    def _mock_generate(self, question, context_docs):
+        """
+        模拟生成回答（当Ollama不可用时）
+        :param question: 用户问题
+        :param context_docs: 相关文档列表
+        :return: 模拟回答文本
+        """
+        doc_titles = []
+        doc_contents = []
+        for i, doc in enumerate(context_docs, 1):
+            title = doc.get('metadata', {}).get('title', f'文档{i}')
+            content = doc.get('content', '')[:200] if doc.get('content') else ''
+            doc_titles.append(title)
+            doc_contents.append(content)
+        
+        if doc_contents:
+            context_summary = "\n".join([f"- {t}: {c[:100]}..." for t, c in zip(doc_titles, doc_contents) if c])
+            return f"【模拟回答】\n\n基于检索到的文档内容，关于您的问题「{question}」，以下是相关信息：\n\n{context_summary}\n\n（注：当前Ollama模型服务不可用，此为模拟回答。请确保Ollama服务已启动并拉取了所需模型。）"
+        else:
+            return f"【模拟回答】\n\n针对您的问题「{question}」，未检索到相关文档内容。\n\n（注：当前Ollama模型服务不可用，此为模拟回答。请确保Ollama服务已启动并拉取了所需模型。）"

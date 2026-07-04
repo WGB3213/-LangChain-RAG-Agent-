@@ -21,8 +21,8 @@ class Config:
 
     # ---- Ollama LLM ?? ----
     OLLAMA_BASE_URL = os.environ.get("OLLAMA_BASE_URL", "http://localhost:11434")
-    LLM_MODEL_NAME = "qwen3:4b"               # ?????
-    EMBEDDING_MODEL_NAME = "qwen3-embedding:4b"  # ????
+    LLM_MODEL_NAME = "llama3.2:1b"               # ?????
+    EMBEDDING_MODEL_NAME = "nomic-embed-text"  # ????
 
     # ---- Chroma ??????? ----
     CHROMA_PERSIST_DIR = os.path.join(os.path.dirname(__file__), "chroma_db")
